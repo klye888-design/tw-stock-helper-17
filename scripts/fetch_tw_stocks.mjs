@@ -30,6 +30,56 @@ function toNum(v) {
   return Number.isFinite(n) ? n : null;
 }
 
+function avg(arr) {
+  if (!arr.length) return null;
+  return arr.reduce((a, b) => a + b, 0) / arr.length;
+}
+
+async function fetchYahooHistory(code, marketHint) {
+  const suffixes = marketHint === "TPEx" || marketHint === "OTC" ? [".TWO", ".TW"] : [".TW", ".TWO"];
+  for (const suffix of suffixes) {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(code + suffix)}?range=6mo&interval=1d`;
+    try {
+      const data = await fetchJsonWithTimeout(url, 10000);
+      const result = data?.chart?.result?.[0];
+      const q = result?.indicators?.quote?.[0];
+      if (!q || !Array.isArray(q.close)) continue;
+
+      const closes = [];
+      const vols = [];
+      for (let i = 0; i < q.close.length; i++) {
+        const c = q.close[i];
+        const v = Array.isArray(q.volume) ? q.volume[i] : null;
+        if (typeof c === "number" && Number.isFinite(c) && c > 0) {
+          closes.push(c);
+          vols.push(typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+        }
+      }
+      if (closes.length >= 2) {
+        const ma20 = closes.length >= 20 ? Number(avg(closes.slice(-20)).toFixed(2)) : null;
+        const ma60 = closes.length >= 60 ? Number(avg(closes.slice(-60)).toFixed(2)) : null;
+        let volRatio = null;
+        const validVols = vols.filter((v) => v !== null);
+        if (validVols.length >= 21) {
+          const prev20VolAvg = avg(validVols.slice(-21, -1));
+          if (prev20VolAvg && prev20VolAvg > 0) {
+            volRatio = Number((validVols[validVols.length - 1] / prev20VolAvg).toFixed(2));
+          }
+        }
+        const lastClose = closes[closes.length - 1];
+        const prevClose = closes[closes.length - 2];
+        const changePct = prevClose > 0 ? Number((((lastClose - prevClose) / prevClose) * 100).toFixed(2)) : null;
+        return { ma20, ma60, volRatio, changePct, bars: closes.length };
+      }
+    } catch {
+      // try next suffix
+    }
+  }
+  return null;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function main() {
   let prev = { updatedAt: "", stocks: [] };
   if (fs.existsSync(OUT_FILE)) {
@@ -109,10 +159,18 @@ async function main() {
   }
 
   let updatedCount = 0;
-  const nextStocks = prev.stocks.map((s) => {
+  let maUpdatedCount = 0;
+  const nextStocks = [];
+  for (const s of prev.stocks) {
     const p = priceMap.get(s.code);
     const v = valMap.get(s.code);
-    if (!p && !v) return s;
+    const hist = await fetchYahooHistory(s.code, s.market);
+    await sleep(60);
+
+    if (!p && !v && !hist) {
+      nextStocks.push(s);
+      continue;
+    }
 
     const next = { ...s };
     if (p && p.close > 0) {
@@ -121,18 +179,29 @@ async function main() {
         next.changePct = Number(((p.change / (p.close - p.change)) * 100).toFixed(2));
       }
       updatedCount++;
+    } else if (hist && hist.changePct !== null) {
+      next.changePct = hist.changePct;
     }
+
+    if (hist) {
+      // RT-02: 由近 6 個月日 K 序列重算真實 MA20 / MA60 / 量比
+      if (hist.ma20 !== null) next.ma20 = hist.ma20;
+      if (hist.ma60 !== null) next.ma60 = hist.ma60;
+      if (hist.volRatio !== null) next.volRatio = hist.volRatio;
+      if (hist.ma20 !== null || hist.ma60 !== null) maUpdatedCount++;
+    }
+
     if (v) {
       // RT-02: 保留 null 語意，缺漏值絕不與 0 混用
       next.pe = v.pe !== null ? v.pe : (next.pe ?? null);
       next.pb = v.pb !== null ? v.pb : (next.pb ?? null);
       next.yieldPct = v.yieldPct !== null && v.yieldPct >= 0 ? v.yieldPct : (next.yieldPct ?? null);
     }
-    next.source = "GitHub Actions (TWSE/TPEx)";
-    return next;
-  });
+    next.source = "GitHub Actions (TWSE/TPEx/Yahoo)";
+    nextStocks.push(next);
+  }
 
-  if (updatedCount === 0 && priceMap.size === 0) {
+  if (updatedCount === 0 && maUpdatedCount === 0 && priceMap.size === 0) {
     console.warn("No live updates fetched; preserving previous market-data.json.");
     return;
   }
@@ -161,17 +230,18 @@ async function main() {
     hour12: false
   }).format(new Date()) + " (TST)";
 
-  const partialUpdate = !tpexOk || valMap.size === 0;
+  const partialUpdate = !tpexOk || valMap.size === 0 || maUpdatedCount < nextStocks.length;
   const output = {
     updatedAt: nowTst,
-    source: partialUpdate ? "GitHub Actions (部分更新)" : "GitHub Actions (TWSE/TPEx OpenAPI)",
+    source: partialUpdate ? "GitHub Actions (部分更新)" : "GitHub Actions (TWSE/TPEx/Yahoo)",
     partialUpdate,
+    maUpdatedCount,
     count: nextStocks.length,
     stocks: nextStocks
   };
 
   fs.writeFileSync(OUT_FILE, JSON.stringify(output, null, 2) + "\n", "utf8");
-  console.log(`Wrote ${OUT_FILE}: updated ${updatedCount} / ${nextStocks.length} stocks (partial=${partialUpdate}).`);
+  console.log(`Wrote ${OUT_FILE}: updated ${updatedCount}/${nextStocks.length} prices, ${maUpdatedCount}/${nextStocks.length} MAs (partial=${partialUpdate}).`);
 }
 
 main().catch((err) => {
