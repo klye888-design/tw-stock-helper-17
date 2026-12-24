@@ -132,6 +132,20 @@ async function main() {
     return;
   }
 
+  const nowDateIso = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+
+  const prevDateMatch = String(prev.updatedAt || "").match(/\d{4}-\d{2}-\d{2}/);
+  const prevDateIso = prevDateMatch ? prevDateMatch[0] : "";
+  if (prevDateIso && nowDateIso < prevDateIso) {
+    console.warn(`RT-03 guard: refusing to regress date from ${prevDateIso} to ${nowDateIso}.`);
+    return;
+  }
+
   const nowTst = new Intl.DateTimeFormat("zh-TW", {
     timeZone: "Asia/Taipei",
     year: "numeric",
