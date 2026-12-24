@@ -2234,7 +2234,9 @@
           if (!res.ok) return;
           const json = await res.json();
           if (!json || !Array.isArray(json.stocks) || json.stocks.length === 0) return;
-          stocksData = json.stocks.map((s) => ({ ...s, source: json.source || "market-data.json" }));
+          const _n = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+          stocksData = json.stocks.filter((s) => s && s.code && _n(s.close) > 0).map((s) => ({ ...s, close: _n(s.close), ma20: _n(s.ma20) ?? _n(s.close), ma60: _n(s.ma60) ?? _n(s.ma20) ?? _n(s.close), changePct: _n(s.changePct) ?? 0, yieldPct: _n(s.yieldPct) ?? 0, pe: _n(s.pe), pb: _n(s.pb), volRatio: _n(s.volRatio) ?? 1, source: json.source || "market-data.json" }));
+          if (stocksData.length === 0) return;
           if (json.updatedAt && updatedMeta) updatedMeta.textContent = "更新時間：" + json.updatedAt;
           if (poolCountPill) poolCountPill.textContent = `內建 ${stocksData.length} 檔池`;
           renderList();
