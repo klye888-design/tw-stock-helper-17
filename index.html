@@ -959,30 +959,70 @@
         };
       }
 
+      async function fetchWithTimeout(url, options, timeoutMs) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs || 8000);
+        try {
+          return await fetch(url, { ...(options || {}), signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
       function updateLotCalculator() {
-        const budget = Math.max(0, Number(calcBudget.value) || 0);
-        const price = Math.max(0.1, Number(calcPrice.value) || 0);
+        const rawBudget = Number(calcBudget.value);
+        const rawPrice = Number(calcPrice.value);
+        const MAX_BUDGET = 100000000;
+        const MAX_PRICE = 50000;
+
+        if (!Number.isFinite(rawBudget) || !Number.isFinite(rawPrice) || rawBudget <= 0 || rawPrice <= 0) {
+          calcOutput.innerHTML =
+            `<div style="color:#f5b041;"><strong>請輸入大於 0 的有效數字</strong>（預算與目標股價不得為 0、負數或非數字）。</div>`;
+          return;
+        }
+
+        let warnNote = "";
+        let budget = rawBudget;
+        let price = rawPrice;
+        if (budget > MAX_BUDGET) {
+          budget = MAX_BUDGET;
+          warnNote = `<div style="color:#f5b041;">提示：預算超過上限，已自動安全限制於 ${MAX_BUDGET.toLocaleString("en-US")} 元試算。</div>`;
+        }
+        if (price > MAX_PRICE) {
+          price = MAX_PRICE;
+          warnNote += `<div style="color:#f5b041;">提示：股價超過上限，已自動安全限制於 ${MAX_PRICE.toLocaleString("en-US")} 元試算。</div>`;
+        }
+
         const totalShares = Math.floor(budget / price);
+        if (!Number.isFinite(totalShares) || totalShares <= 0) {
+          calcOutput.innerHTML =
+            warnNote +
+            `<div style="color:#f5b041;">預算 ${budget.toLocaleString("en-US")} 元不足以買進 1 股（股價 ${price.toFixed(2)} 元）。</div>`;
+          return;
+        }
+
         const batch1 = Math.floor(totalShares * 0.3);
         const batch2 = Math.floor(totalShares * 0.35);
         const batch3 = Math.max(0, totalShares - batch1 - batch2);
         const stopLoss = (price * 0.93).toFixed(2);
-        calcOutput.innerHTML = `
-          <div>預計總股數：<strong>${totalShares} 股</strong>（均價約 ${price.toFixed(2)} 元）</div>
-          <div>第 1 批（試單 30%）：<strong>${batch1} 股</strong>｜站穩 20 日線確認</div>
-          <div>第 2 批（確認 35%）：<strong>${batch2} 股</strong>｜量增突破或回測有守</div>
-          <div>第 3 批（加碼 35%）：<strong>${batch3} 股</strong>｜趨勢延續才投入</div>
+        calcOutput.innerHTML =
+          warnNote +
+          `
+          <div>預計總股數：<strong>${totalShares.toLocaleString("en-US")} 股</strong>（均價約 ${price.toFixed(2)} 元）</div>
+          <div>第 1 批（試單 30%）：<strong>${batch1.toLocaleString("en-US")} 股</strong>｜站穩 20 日線確認</div>
+          <div>第 2 批（確認 35%）：<strong>${batch2.toLocaleString("en-US")} 股</strong>｜量增突破或回測有守</div>
+          <div>第 3 批（加碼 35%）：<strong>${batch3.toLocaleString("en-US")} 股</strong>｜趨勢延續才投入</div>
           <div>紀律停損警戒價（-7%）：<strong style="color:#34d399;">${stopLoss} 元</strong>｜<strong>破 20 日線嚴禁攤平</strong></div>
         `;
       }
 
-      // FinMind 公開 API 補抓單檔歷史價
+      // FinMind 公開 API 補抓單檔歷史價（含 8 秒逾時保護）
       async function fetchFromFinMind(code) {
         const end = new Date();
         const start = new Date(end.getTime() - 120 * 24 * 60 * 60 * 1000);
         const startStr = start.toISOString().slice(0, 10);
         const url = `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=${encodeURIComponent(code)}&start_date=${startStr}`;
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetchWithTimeout(url, { cache: "no-store" }, 8000);
         if (!res.ok) throw new Error("FinMind HTTP " + res.status);
         const json = await res.json();
         if (!json || !Array.isArray(json.data) || json.data.length < 5) {
@@ -992,14 +1032,15 @@
         const latest = rows[rows.length - 1];
         const prev = rows[rows.length - 2] || latest;
         const close = Number(latest.close);
-        const prevClose = Number(prev.close) || close;
+        if (!Number.isFinite(close) || close <= 0) throw new Error("收盤價無效");
+        const prevClose = Number(prev.close) > 0 ? Number(prev.close) : close;
         const changePct = prevClose > 0 ? ((close - prevClose) / prevClose) * 100 : 0;
         const slice20 = rows.slice(-20);
         const slice60 = rows.slice(-60);
-        const ma20 = slice20.reduce((sum, r) => sum + Number(r.close), 0) / slice20.length;
-        const ma60 = slice60.reduce((sum, r) => sum + Number(r.close), 0) / slice60.length;
-        const avgVol20 = slice20.reduce((sum, r) => sum + Number(r.Trading_Volume), 0) / slice20.length;
-        const volRatio = avgVol20 > 0 ? Number(latest.Trading_Volume) / avgVol20 : 1;
+        const ma20 = slice20.reduce((sum, r) => sum + (Number(r.close) || close), 0) / slice20.length;
+        const ma60 = slice60.reduce((sum, r) => sum + (Number(r.close) || close), 0) / slice60.length;
+        const avgVol20 = slice20.reduce((sum, r) => sum + (Number(r.Trading_Volume) || 0), 0) / slice20.length;
+        const volRatio = avgVol20 > 0 ? (Number(latest.Trading_Volume) || 0) / avgVol20 : 1;
         return { close, changePct, ma20, ma60, volRatio, date: latest.date, source: "FinMind 公開API" };
       }
 
@@ -1007,7 +1048,7 @@
         if (!url) return false;
         showNotice("正在透過您的 Apps Script 中繼網址載入全市場數據…", "info");
         try {
-          const res = await fetch(url, { cache: "no-store" });
+          const res = await fetchWithTimeout(url, { cache: "no-store" }, 8000);
           if (!res.ok) throw new Error("HTTP " + res.status);
           const json = await res.json();
           const arr = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : []);
@@ -1028,7 +1069,7 @@
             pe: Number(r.pe ?? r.PEratio ?? 0),
             pb: Number(r.pb ?? r.PBratio ?? 0),
             source: "GAS 全市場中繼"
-          })).filter((x) => x.code && x.close > 0);
+          })).filter((x) => x.code && Number.isFinite(x.close) && x.close > 0);
           poolCountPill.textContent = `全市場 ${stocksData.length} 檔`;
           dataSourceMeta.textContent = "資料來源：Apps Script 全市場中繼";
           updatedMeta.textContent = "更新時間：" + formatNowTst();
@@ -1036,7 +1077,13 @@
           renderList();
           return true;
         } catch (err) {
-          showNotice("中繼網址無法連線或格式不符，已保留精選備援池確保正常使用。", "warn");
+          const isTimeout = err && err.name === "AbortError";
+          showNotice(
+            isTimeout
+              ? "中繼網址連線逾時（8秒），已保留精選備援池確保正常使用。"
+              : "中繼網址無法連線或格式不符，已保留精選備援池確保正常使用。",
+            "warn"
+          );
           return false;
         }
       }
