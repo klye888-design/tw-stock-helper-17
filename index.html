@@ -1773,17 +1773,34 @@
           return;
         }
 
-        const batch1 = Math.floor(totalShares * 0.3);
-        const batch2 = Math.floor(totalShares * 0.35);
-        const batch3 = Math.max(0, totalShares - batch1 - batch2);
+        const amount = totalShares * price;
+        const buyFee = Math.max(1, Math.floor(amount * 0.001425));
+        const sellFeeEst = Math.max(1, Math.floor(amount * 0.001425));
+        const sellTaxEst = Math.floor(amount * 0.003);
+        const totalCost = amount + buyFee;
+        const breakEven = ((totalCost + sellFeeEst) / (totalShares * (1 - 0.003))).toFixed(2);
         const stopLoss = (price * 0.93).toFixed(2);
+
+        let batchHtml = "";
+        if (totalShares < 3) {
+          batchHtml = `<div>單批執行：<strong>${totalShares} 股</strong>（股數少於 3 股，自動合併避免 0 股批次）</div>`;
+        } else {
+          const batch1 = Math.max(1, Math.floor(totalShares * 0.3));
+          const batch2 = Math.max(1, Math.floor(totalShares * 0.35));
+          const batch3 = Math.max(1, totalShares - batch1 - batch2);
+          batchHtml = `
+            <div>第 1 批（試單）：<strong>${batch1.toLocaleString("en-US")} 股</strong>｜站穩 20 日線確認</div>
+            <div>第 2 批（確認）：<strong>${batch2.toLocaleString("en-US")} 股</strong>｜量增突破或回測有守</div>
+            <div>第 3 批（加碼）：<strong>${batch3.toLocaleString("en-US")} 股</strong>｜趨勢延續才投入</div>
+          `;
+        }
+
         calcOutput.innerHTML =
           warnNote +
           `
-          <div>預計總股數：<strong>${totalShares.toLocaleString("en-US")} 股</strong>（均價約 ${price.toFixed(2)} 元）</div>
-          <div>第 1 批（試單 30%）：<strong>${batch1.toLocaleString("en-US")} 股</strong>｜站穩 20 日線確認</div>
-          <div>第 2 批（確認 35%）：<strong>${batch2.toLocaleString("en-US")} 股</strong>｜量增突破或回測有守</div>
-          <div>第 3 批（加碼 35%）：<strong>${batch3.toLocaleString("en-US")} 股</strong>｜趨勢延續才投入</div>
+          <div>預計總股數：<strong>${totalShares.toLocaleString("en-US")} 股</strong>（成交額 ${Math.round(amount).toLocaleString("en-US")} 元）</div>
+          ${batchHtml}
+          <div>預估費用：買進手續費 ${buyFee} 元｜賣出證交稅 ${sellTaxEst} 元（ETF為0.1%）｜參考兩平價 <strong>${breakEven} 元</strong></div>
           <div>紀律停損警戒價（-7%）：<strong style="color:#34d399;">${stopLoss} 元</strong>｜<strong>破 20 日線嚴禁攤平</strong></div>
         `;
       }
