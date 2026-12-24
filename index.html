@@ -590,7 +590,10 @@
     <header class="top-bar">
       <div class="header-row">
         <div class="title">台股選股小幫手</div>
-        <a class="back-hub" href="https://klye888-design.github.io/bai-shuai-command-hub/">返回白帥戰情室</a>
+        <div style="display:flex;gap:5px;flex-wrap:nowrap;">
+          <a class="back-hub" href="https://klye888-design.github.io/bai-shuai-command-hub/">戰情室</a>
+          <a class="back-hub" style="background:linear-gradient(135deg,#10b981 0%,#059669 100%);color:#0b1120;" href="https://klye888-design.github.io/pcb-facility-toolbox/">工作百寶箱</a>
+        </div>
       </div>
       <div class="pill-row">
         <span class="status-pill gold">巴菲特護城河 50分</span>
@@ -847,14 +850,20 @@
 
       // 雙引擎評分：巴菲特價值護城河 (50分) + 核心技術與紀律風控 (50分)
       function evaluateDualEngine(s) {
-        const close = Number(s.close) || 0;
-        const ma20 = Number(s.ma20) || close;
-        const ma60 = Number(s.ma60) || close;
-        const volRatio = Number(s.volRatio) || 1;
-        const yieldPct = Number(s.yieldPct) || 0;
-        const premiumPct = Number(s.premiumPct) || 0;
-        const pe = Number(s.pe) || 0;
-        const pb = Number(s.pb) || 0;
+        const safeNum = (v, fallback, min, max) => {
+          const n = Number(v);
+          if (!Number.isFinite(n)) return fallback;
+          return Math.max(min, Math.min(max, n));
+        };
+        const close = safeNum(s.close, 0, 0, 100000);
+        const ma20 = safeNum(s.ma20, close, 0, 100000) || close;
+        const ma60 = safeNum(s.ma60, close, 0, 100000) || close;
+        const volRatio = safeNum(s.volRatio, 1, 0, 50);
+        const yieldPct = safeNum(s.yieldPct, 0, 0, 50);
+        const premiumPct = safeNum(s.premiumPct, 0, -50, 50);
+        const pe = safeNum(s.pe, 0, 0, 1000);
+        const pb = safeNum(s.pb, 0, 0, 100);
+        const safeChangePct = safeNum(s.changePct, 0, -50, 50);
 
         // === 引擎一：巴菲特價值護城河 (0~50 分) ===
         // 1. PE 安全邊際 (20分)
