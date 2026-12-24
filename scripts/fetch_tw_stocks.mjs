@@ -79,23 +79,28 @@ async function main() {
     console.warn("TWSE BWIBBU_ALL skipped:", err.message);
   }
 
-  // 3. TPEx daily close (fallback safe)
-  try {
-    const rows = await fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes");
-    if (Array.isArray(rows)) {
-      let added = 0;
-      for (const r of rows) {
-        const code = String(r.SecuritiesCompanyCode || "").trim();
-        const close = toPosNum(r.Close);
-        if (code && close && !priceMap.has(code)) {
-          priceMap.set(code, { close, change: toNum(r.Change) });
-          added++;
+  // 3. TPEx daily close (with 1 timeout retry)
+  let tpexOk = false;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const rows = await fetchJsonWithTimeout("https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes");
+      if (Array.isArray(rows)) {
+        let added = 0;
+        for (const r of rows) {
+          const code = String(r.SecuritiesCompanyCode || "").trim();
+          const close = toPosNum(r.Close);
+          if (code && close && !priceMap.has(code)) {
+            priceMap.set(code, { close, change: toNum(r.Change) });
+            added++;
+          }
         }
+        tpexOk = true;
+        console.log(`TPEx loaded (attempt ${attempt}): ${added} rows`);
+        break;
       }
-      console.log(`TPEx loaded: ${added} rows`);
+    } catch (err) {
+      console.warn(`TPEx attempt ${attempt} skipped:`, err.message);
     }
-  } catch (err) {
-    console.warn("TPEx skipped:", err.message);
   }
 
   if (prev.stocks.length === 0) {
@@ -115,13 +120,13 @@ async function main() {
       if (p.change !== null && p.close - p.change > 0) {
         next.changePct = Number(((p.change / (p.close - p.change)) * 100).toFixed(2));
       }
-      // 保留合理 20MA 參考：若缺歷史序列則維持既有 ma20 不歸零
       updatedCount++;
     }
     if (v) {
-      if (v.pe !== null) next.pe = v.pe;
-      if (v.pb !== null) next.pb = v.pb;
-      if (v.yieldPct !== null && v.yieldPct >= 0) next.yieldPct = v.yieldPct;
+      // RT-02: 保留 null 語意，缺漏值絕不與 0 混用
+      next.pe = v.pe !== null ? v.pe : (next.pe ?? null);
+      next.pb = v.pb !== null ? v.pb : (next.pb ?? null);
+      next.yieldPct = v.yieldPct !== null && v.yieldPct >= 0 ? v.yieldPct : (next.yieldPct ?? null);
     }
     next.source = "GitHub Actions (TWSE/TPEx)";
     return next;
@@ -156,15 +161,17 @@ async function main() {
     hour12: false
   }).format(new Date()) + " (TST)";
 
+  const partialUpdate = !tpexOk || valMap.size === 0;
   const output = {
     updatedAt: nowTst,
-    source: "GitHub Actions (TWSE/TPEx OpenAPI)",
+    source: partialUpdate ? "GitHub Actions (部分更新)" : "GitHub Actions (TWSE/TPEx OpenAPI)",
+    partialUpdate,
     count: nextStocks.length,
     stocks: nextStocks
   };
 
   fs.writeFileSync(OUT_FILE, JSON.stringify(output, null, 2) + "\n", "utf8");
-  console.log(`Wrote ${OUT_FILE}: updated ${updatedCount} / ${nextStocks.length} stocks.`);
+  console.log(`Wrote ${OUT_FILE}: updated ${updatedCount} / ${nextStocks.length} stocks (partial=${partialUpdate}).`);
 }
 
 main().catch((err) => {
