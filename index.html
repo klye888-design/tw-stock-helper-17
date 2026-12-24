@@ -2210,7 +2210,24 @@
       poolCountPill.textContent = `內建 ${stocksData.length} 檔池`;
       updatedMeta.textContent = "更新時間：" + formatNowTst();
       updateLotCalculator();
+
+      async function loadMarketDataJson() {
+        try {
+          const res = await fetchWithTimeout("./market-data.json?t=" + Date.now(), { cache: "no-store" }, 6000);
+          if (!res.ok) return;
+          const json = await res.json();
+          if (!json || !Array.isArray(json.stocks) || json.stocks.length === 0) return;
+          stocksData = json.stocks.map((s) => ({ ...s, source: json.source || "market-data.json" }));
+          if (json.updatedAt && updatedMeta) updatedMeta.textContent = "更新時間：" + json.updatedAt;
+          if (poolCountPill) poolCountPill.textContent = `內建 ${stocksData.length} 檔池`;
+          renderList();
+        } catch (err) {
+          // 離線或讀取失敗時靜默保留內建備援池
+        }
+      }
+
       renderList();
+      loadMarketDataJson();
     })();
   </script>
 </body>
