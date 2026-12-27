@@ -583,6 +583,11 @@
       .title { font-size: 16px; }
       .kv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
+    /* T-24 抱股跨年風控燈號（純靜態圓角徽章，手機直式不壓線） */
+    .risk-light { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1.4; white-space: nowrap; vertical-align: middle; }
+    .risk-light-green { background: #E8F5E9; color: #1B5E20; }
+    .risk-light-yellow { background: #FFF8E1; color: #8D6E00; }
+    .risk-light-red { background: #FDECEA; color: #B71C1C; }
   </style>
 </head>
 <body>
@@ -2003,15 +2008,40 @@
         }
       }
 
+      const DEFENSIVE_ETFS = new Set(["00919", "00918", "00701", "00916", "00917", "00406A"]);
+      const HIGH_VOL_CODES = new Set(["8046", "6531", "3221"]);
+
+      function getYearEndRiskLight(item) {
+        const close = Number(item?.close);
+        const ma20 = Number(item?.ma20);
+        const ma60 = Number(item?.ma60);
+        if (!Number.isFinite(close) || !Number.isFinite(ma20) || !Number.isFinite(ma60) || close <= 0) {
+          return null;
+        }
+        const code = String(item?.code || "").trim();
+        const aboveMa20 = close >= ma20;
+        const aboveMa60 = close >= ma60;
+        if ((aboveMa20 && aboveMa60) || (DEFENSIVE_ETFS.has(code) && aboveMa60)) {
+          return { level: "green", label: "核心續抱", cls: "risk-light-green" };
+        }
+        if (!aboveMa20 && !aboveMa60) {
+          const label = HIGH_VOL_CODES.has(code) ? "高波動減碼提醒" : "減碼提醒";
+          return { level: "red", label, cls: "risk-light-red" };
+        }
+        return { level: "yellow", label: "觀察", cls: "risk-light-yellow" };
+      }
+
       function renderCard(s, rankIdx) {
         const ev = evaluateDualEngine(s);
+        const risk = getYearEndRiskLight(s);
+        const riskBadgeHtml = risk ? `<span class="risk-light ${risk.cls}" title="抱股跨年風控燈號">${escapeHtml(risk.label)}</span>` : "";
         const sign = s.changePct >= 0 ? "+" : "";
         const chgClass = s.changePct >= 0 ? "up" : "down";
         const rankHtml = typeof rankIdx === "number" ? `<span class="rank-num">#${rankIdx + 1}</span>` : "";
         return `
           <article class="stock-card" data-code="${escapeHtml(s.code)}">
             <div class="stock-top">
-              <div class="stock-name">${rankHtml}${escapeHtml(s.name)} <span class="stock-code">${escapeHtml(s.code)}</span></div>
+              <div class="stock-name">${rankHtml}${escapeHtml(s.name)} <span class="stock-code">${escapeHtml(s.code)}</span>${riskBadgeHtml}</div>
               <span class="tag ${ev.lampClass}">${escapeHtml(ev.lampText)}</span>
             </div>
             <div class="stock-metrics">
